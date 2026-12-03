@@ -102,6 +102,7 @@ auto loadHDF5(const std::filesystem::path& path) -> std::unordered_map<std::stri
 		std::vector<time_t> time(time_raw.size());
 		std::ranges::transform(time_raw, time.begin(), toSeconds);
 
+		std::vector<std::string> added{};
 		for (const auto& name : names) {
 			if (name == "time") {
 				continue;
@@ -119,6 +120,15 @@ auto loadHDF5(const std::filesystem::path& path) -> std::unordered_map<std::stri
 			for (size_t i = 0; i < values.size(); ++i) {
 				dict.data.emplace_back(time[i], values[i]);
 			}
+			added.push_back(prefix + name);
+		}
+
+		// a group with a single series (e.g. "<group>/value") is named after the group alone
+		if (added.size() == 1 && !group.empty() && !result.contains(group)) {
+			auto node = result.extract(added.front());
+			node.key() = group;
+			node.mapped().name = group;
+			result.insert(std::move(node));
 		}
 	}
 
