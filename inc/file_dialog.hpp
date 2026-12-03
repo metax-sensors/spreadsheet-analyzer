@@ -3,4 +3,4 @@
 #include <filesystem>
 #include <vector>
 
-auto selectFilesFromDialog(bool select_folder) -> std::vector<std::filesystem::path>;
+auto selectFilesFromDialog(bool select_folder, bool csv_only = false) -> std::vector<std::filesystem::path>;

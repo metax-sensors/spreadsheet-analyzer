@@ -32,6 +32,7 @@ add_executable(spreadsheet_analyzer
 	src/about_screen.cpp
 	src/imgui_extensions.cpp
 	src/csv_handling.cpp
+	src/hdf5_handling.cpp
 	src/plotting.cpp
 	src/file_dialog.cpp
 	src/winapi.cpp
@@ -120,6 +121,7 @@ include(compiler_warnings)
 include(version)
 include(fast_float)
 include(date)
+include(hdf5)
 
 if(APPLE)
 	target_link_options(spreadsheet_analyzer PRIVATE "LINKER:-no_warn_duplicate_libraries")
@@ -155,6 +157,7 @@ target_link_libraries(spreadsheet_analyzer PRIVATE
 	stduuid
 	fast_float
 	date
+	hdf5-static
 
 	roboto_sans
 	roboto_mono

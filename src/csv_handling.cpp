@@ -26,6 +26,7 @@
 #include "csv.hpp"
 #include "dicts.hpp"
 #include "fast_float/fast_float.h"
+#include "hdf5_handling.hpp"
 #include "spdlog/spdlog.h"
 #include "string_helpers.hpp"
 #include "winapi.hpp"
@@ -655,7 +656,7 @@ auto preparePaths(std::vector<std::filesystem::path> paths) -> std::vector<std::
 
 		if (std::filesystem::is_directory(path)) {
 			for (const auto& entry : std::filesystem::directory_iterator(path)) {
-				if (entry.path().extension() == ".csv") {
+				if (entry.path().extension() == ".csv" || isHDF5File(entry.path())) {
 					files.push_back(entry.path());
 				}
 			}
@@ -716,7 +717,9 @@ auto loadCSVs(const std::vector<std::filesystem::path>& paths, size_t& finished,
 			current_file_progress = 0.0;
 			spdlog::info("Loading file: {} ({}/{})...", ctx.path.filename().string(), ctx.index, contexts.size());
 			try {
-				ctx.values = loadCSV(ctx.path, stop_loading, config, parse_error_out, current_file_progress);
+				ctx.values = isHDF5File(ctx.path)
+					? loadHDF5(ctx.path)
+					: loadCSV(ctx.path, stop_loading, config, parse_error_out, current_file_progress);
 			} catch (const std::exception &e) {
 				spdlog::error("{}", e.what());
 			}

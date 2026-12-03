@@ -33,6 +33,7 @@
 #include "custom_type_traits.hpp"
 #include "dicts.hpp"
 #include "file_dialog.hpp"
+#include "hdf5_handling.hpp"
 #include "fonts.hpp"
 #include "global_state.hpp"
 #include "imgui_extensions.hpp"
@@ -406,10 +407,14 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 		}
 
 		if (open_selected) {
-			const auto paths = selectFilesFromDialog(select_folder);
+			const auto paths = selectFilesFromDialog(select_folder, force_custom_import);
 
-			if (!paths.empty()) {
-				const auto paths_expanded = preparePaths(paths);
+			auto paths_expanded = preparePaths(paths);
+			if (force_custom_import && std::erase_if(paths_expanded, isHDF5File) > 0) {
+				spdlog::warn("HDF5 files cannot be opened with manual import, skipping them");
+			}
+
+			if (!paths_expanded.empty()) {
 				window_contexts.emplace_back(std::in_place_type<CSVWindowContext>, paths_expanded,
 				                             CSVWindowContext::function_signature{loadCSVs}, force_custom_import);
 				addRecentFiles(app_state.recent_files, paths);

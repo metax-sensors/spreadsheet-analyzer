@@ -7,15 +7,19 @@
 #include "nfd.hpp"
 #include "spdlog/spdlog.h"
 
-auto selectFilesFromDialog(bool select_folder) -> std::vector<std::filesystem::path> {
+auto selectFilesFromDialog(bool select_folder, bool csv_only) -> std::vector<std::filesystem::path> {
 	const NFD::Guard nfd_guard{};
 	NFD::UniquePathSet out_paths{};
 
-	const auto filters = std::array<nfdfilteritem_t, 1>{nfdfilteritem_t{"CSV", "csv"}};
+	const auto filters = std::array<nfdfilteritem_t, 3>{nfdfilteritem_t{"CSV / HDF5", "csv,h5,hdf5"}, nfdfilteritem_t{"CSV", "csv"},
+	                                                   nfdfilteritem_t{"HDF5", "h5,hdf5"}};
+	// manual import configures the CSV parser, so only offer the CSV filter
+	const auto *filter_begin = csv_only ? &filters[1] : filters.data();
+	const auto filter_count = static_cast<nfdfiltersize_t>(csv_only ? 1 : filters.size());
 
 	const auto result = [&]() {
 		if (!select_folder) {
-			return NFD::OpenDialogMultiple(out_paths, filters.data(), filters.size());
+			return NFD::OpenDialogMultiple(out_paths, filter_begin, filter_count);
 		} else {
 			const nfdu8char_t *default_path = nullptr;
 			return NFD::PickFolderMultiple(out_paths, default_path);
