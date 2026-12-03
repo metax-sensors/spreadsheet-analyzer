@@ -49,6 +49,40 @@ namespace {
 		return out;
 	}
 
+	// String attribute "name" of the object at `path` (fixed or variable length), empty if absent.
+	auto readNameAttribute(hid_t file, const std::string& path) -> std::string {
+		const auto obj_path = path.empty() ? std::string{"/"} : path;
+		if (H5Aexists_by_name(file, obj_path.c_str(), "name", H5P_DEFAULT) <= 0) {
+			return {};
+		}
+
+		const h5_handle attr{H5Aopen_by_name(file, obj_path.c_str(), "name", H5P_DEFAULT, H5P_DEFAULT), H5Aclose};
+		const h5_handle type{H5Aget_type(attr.id), H5Tclose};
+		const h5_handle space{H5Aget_space(attr.id), H5Sclose};
+		if (H5Tget_class(type.id) != H5T_STRING || H5Sget_simple_extent_npoints(space.id) != 1) {
+			return {};
+		}
+
+		const h5_handle mem_type{H5Tget_native_type(type.id, H5T_DIR_ASCEND), H5Tclose};
+		std::string out{};
+		if (H5Tis_variable_str(type.id) > 0) {
+			char* buf = nullptr;
+			if (H5Aread(attr.id, mem_type.id, &buf) >= 0 && buf != nullptr) {
+				out = buf;
+				H5free_memory(buf);
+			}
+		} else {
+			std::string buf(H5Tget_size(type.id), '\0');
+			if (H5Aread(attr.id, mem_type.id, buf.data()) >= 0) {
+				out = buf.c_str();  // fixed-length strings may be null- or space-padded
+				while (!out.empty() && out.back() == ' ') {
+					out.pop_back();
+				}
+			}
+		}
+		return out;
+	}
+
 	// Epoch timestamps of unknown resolution -> seconds, judged by magnitude.
 	auto toSeconds(int64_t t) -> time_t {
 		const auto a = t < 0 ? -t : t;
@@ -102,6 +136,9 @@ auto loadHDF5(const std::filesystem::path& path) -> std::unordered_map<std::stri
 		std::vector<time_t> time(time_raw.size());
 		std::ranges::transform(time_raw, time.begin(), toSeconds);
 
+		const auto group_attr = readNameAttribute(file.id, group);
+		const auto group_label = group_attr.empty() ? group : group_attr;
+
 		std::vector<std::string> added{};
 		for (const auto& name : names) {
 			if (name == "time") {
@@ -115,7 +152,10 @@ auto loadHDF5(const std::filesystem::path& path) -> std::unordered_map<std::stri
 			}
 
 			auto& dict = result[prefix + name];
-			dict.name = prefix + name;
+			const auto name_attr = readNameAttribute(file.id, prefix + name);
+			dict.name = !name_attr.empty() ? name_attr
+			          : group_label.empty() ? name
+			                                : group_label + "/" + name;
 			dict.data.reserve(values.size());
 			for (size_t i = 0; i < values.size(); ++i) {
 				dict.data.emplace_back(time[i], values[i]);
@@ -123,12 +163,10 @@ auto loadHDF5(const std::filesystem::path& path) -> std::unordered_map<std::stri
 			added.push_back(prefix + name);
 		}
 
-		// a group with a single series (e.g. "<group>/value") is named after the group alone
-		if (added.size() == 1 && !group.empty() && !result.contains(group)) {
-			auto node = result.extract(added.front());
-			node.key() = group;
-			node.mapped().name = group;
-			result.insert(std::move(node));
+		// a group with a single series (e.g. "<group>/value") is shown as the group alone,
+		// unless the series has its own name
+		if (added.size() == 1 && !group_label.empty() && readNameAttribute(file.id, added.front()).empty()) {
+			result.at(added.front()).name = group_label;
 		}
 	}
 
