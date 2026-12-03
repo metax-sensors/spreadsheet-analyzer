@@ -2,13 +2,19 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
+#include "date/date.h"
 #include "hdf5.h"
 #include "spdlog/spdlog.h"
+#include "string_helpers.hpp"
 
 namespace {
 	struct h5_handle {
@@ -49,14 +55,14 @@ namespace {
 		return out;
 	}
 
-	// String attribute "name" of the object at `path` (fixed or variable length), empty if absent.
-	auto readNameAttribute(hid_t file, const std::string& path) -> std::string {
+	// String attribute of the object at `path` (fixed or variable length), empty if absent.
+	auto readStringAttribute(hid_t file, const std::string& path, const char* attr_name) -> std::string {
 		const auto obj_path = path.empty() ? std::string{"/"} : path;
-		if (H5Aexists_by_name(file, obj_path.c_str(), "name", H5P_DEFAULT) <= 0) {
+		if (H5Aexists_by_name(file, obj_path.c_str(), attr_name, H5P_DEFAULT) <= 0) {
 			return {};
 		}
 
-		const h5_handle attr{H5Aopen_by_name(file, obj_path.c_str(), "name", H5P_DEFAULT, H5P_DEFAULT), H5Aclose};
+		const h5_handle attr{H5Aopen_by_name(file, obj_path.c_str(), attr_name, H5P_DEFAULT, H5P_DEFAULT), H5Aclose};
 		const h5_handle type{H5Aget_type(attr.id), H5Tclose};
 		const h5_handle space{H5Aget_space(attr.id), H5Sclose};
 		if (H5Tget_class(type.id) != H5T_STRING || H5Sget_simple_extent_npoints(space.id) != 1) {
@@ -83,13 +89,58 @@ namespace {
 		return out;
 	}
 
+	struct time_scale_t {
+		double seconds_per_tick;
+		time_t epoch;
+	};
+
+	// CF-style time units: "<unit> [since <date>]", e.g. "nanoseconds since 1970-01-01T00:00:00Z".
+	auto parseTimeUnits(std::string_view units) -> std::optional<time_scale_t> {
+		units = trim(units);
+		const auto since = units.find(" since ");
+		auto unit = std::string{trim(units.substr(0, since))};
+		std::ranges::transform(unit, unit.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+		static const std::map<std::string, double, std::less<>> scales{
+			{"ns", 1e-9}, {"nanosecond", 1e-9}, {"nanoseconds", 1e-9},
+			{"us", 1e-6}, {"microsecond", 1e-6}, {"microseconds", 1e-6},
+			{"ms", 1e-3}, {"millisecond", 1e-3}, {"milliseconds", 1e-3},
+			{"s", 1.0}, {"sec", 1.0}, {"second", 1.0}, {"seconds", 1.0},
+			{"min", 60.0}, {"minute", 60.0}, {"minutes", 60.0},
+			{"h", 3600.0}, {"hour", 3600.0}, {"hours", 3600.0},
+			{"d", 86400.0}, {"day", 86400.0}, {"days", 86400.0},
+		};
+		const auto scale = scales.find(unit);
+		if (scale == scales.end()) {
+			return std::nullopt;
+		}
+		if (since == std::string_view::npos) {
+			return time_scale_t{.seconds_per_tick = scale->second, .epoch = 0};
+		}
+
+		auto epoch_str = std::string{trim(units.substr(since + 7))};
+		if (epoch_str.ends_with('Z')) {
+			epoch_str.pop_back();
+		}
+		for (const auto* fmt : {"%Y-%m-%dT%H:%M:%S%Ez", "%Y-%m-%d %H:%M:%S%Ez", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S",
+		                        "%Y-%m-%d"}) {
+			std::istringstream ss{epoch_str};
+			std::chrono::sys_seconds tp{};
+			ss >> date::parse(fmt, tp);
+			if (!ss.fail() && (ss >> std::ws).eof()) {
+				return time_scale_t{.seconds_per_tick = scale->second, .epoch = std::chrono::system_clock::to_time_t(tp)};
+			}
+		}
+		return std::nullopt;
+	}
+
 	// Epoch timestamps of unknown resolution -> seconds, judged by magnitude.
-	auto toSeconds(int64_t t) -> time_t {
+	auto guessTimeScale(double t) -> time_scale_t {
 		const auto a = t < 0 ? -t : t;
-		if (a > 100'000'000'000'000'000) return static_cast<time_t>(t / 1'000'000'000);
-		if (a > 100'000'000'000'000) return static_cast<time_t>(t / 1'000'000);
-		if (a > 100'000'000'000) return static_cast<time_t>(t / 1'000);
-		return static_cast<time_t>(t);
+		if (a > 1e17) return {.seconds_per_tick = 1e-9, .epoch = 0};
+		if (a > 1e14) return {.seconds_per_tick = 1e-6, .epoch = 0};
+		if (a > 1e11) return {.seconds_per_tick = 1e-3, .epoch = 0};
+		return {.seconds_per_tick = 1.0, .epoch = 0};
 	}
 }  // namespace
 
@@ -128,16 +179,26 @@ auto loadHDF5(const std::filesystem::path& path) -> std::unordered_map<std::stri
 
 	for (const auto& [group, names] : groups) {
 		const auto prefix = group.empty() ? std::string{} : group + "/";
-		const auto time_raw = readVector<int64_t>(file.id, prefix + "time", H5T_NATIVE_INT64);
+		const auto time_raw = readVector<double>(file.id, prefix + "time", H5T_NATIVE_DOUBLE);
 		if (time_raw.empty()) {
 			continue;
 		}
 
-		std::vector<time_t> time(time_raw.size());
-		std::ranges::transform(time_raw, time.begin(), toSeconds);
+		const auto time_units = readStringAttribute(file.id, prefix + "time", "units");
+		const auto parsed_scale = parseTimeUnits(time_units);
+		if (!time_units.empty() && !parsed_scale) {
+			spdlog::warn("unknown time units '{}' in {}time, guessing resolution", time_units, prefix);
+		}
+		const auto scale = parsed_scale.value_or(guessTimeScale(time_raw.front()));
 
-		const auto group_attr = readNameAttribute(file.id, group);
+		std::vector<time_t> time(time_raw.size());
+		std::ranges::transform(time_raw, time.begin(), [&scale](double t) {
+			return scale.epoch + static_cast<time_t>(std::floor(t * scale.seconds_per_tick));
+		});
+
+		const auto group_attr = readStringAttribute(file.id, group, "name");
 		const auto group_label = group_attr.empty() ? group : group_attr;
+		const auto [group_name, group_unit] = stripUnit(group_label);
 
 		std::vector<std::string> added{};
 		for (const auto& name : names) {
@@ -152,10 +213,13 @@ auto loadHDF5(const std::filesystem::path& path) -> std::unordered_map<std::stri
 			}
 
 			auto& dict = result[prefix + name];
-			const auto name_attr = readNameAttribute(file.id, prefix + name);
-			dict.name = !name_attr.empty() ? name_attr
-			          : group_label.empty() ? name
-			                                : group_label + "/" + name;
+			const auto name_attr = readStringAttribute(file.id, prefix + name, "name");
+			const auto [series_name, series_unit] = stripUnit(name_attr.empty() ? name : name_attr);
+			const auto units_attr = readStringAttribute(file.id, prefix + name, "units");
+			dict.name = !name_attr.empty() ? series_name
+			          : group_label.empty() ? series_name
+			                                : group_label + "/" + series_name;
+			dict.unit = !units_attr.empty() ? units_attr : series_unit;
 			dict.data.reserve(values.size());
 			for (size_t i = 0; i < values.size(); ++i) {
 				dict.data.emplace_back(time[i], values[i]);
@@ -165,8 +229,12 @@ auto loadHDF5(const std::filesystem::path& path) -> std::unordered_map<std::stri
 
 		// a group with a single series (e.g. "<group>/value") is shown as the group alone,
 		// unless the series has its own name
-		if (added.size() == 1 && !group_label.empty() && readNameAttribute(file.id, added.front()).empty()) {
-			result.at(added.front()).name = group_label;
+		if (added.size() == 1 && !group_label.empty() && readStringAttribute(file.id, added.front(), "name").empty()) {
+			auto& dict = result.at(added.front());
+			dict.name = group_name;
+			if (dict.unit.empty()) {
+				dict.unit = group_unit;
+			}
 		}
 	}
 
