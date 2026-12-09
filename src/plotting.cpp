@@ -468,7 +468,9 @@ namespace {
 		const auto is_right_bound = x_pos > 0.5;
 		const auto is_top_bound = y_pos > 0.5;
 
-		return {is_right_bound ? -15.0f : 15.0f, is_top_bound ? 15.0f : -15.0f};
+		const auto offset = 15.0f * AppState::getInstance().ui_scale;
+
+		return {is_right_bound ? -offset : offset, is_top_bound ? offset : -offset};
 	}
 
 	auto drawTag(const data_dict_t &col, const ImVec4 &plot_color) -> void {
@@ -537,7 +539,7 @@ namespace {
 			spec.FillColor = plot_color;
 			spec.FillAlpha = 0.8f;
 			spec.LineWeight = 0.8f;
-			spec.Size = 50.0f;
+			spec.Size = 50.0f * app_state.ui_scale;
 			ImPlot::PlotDigitalG(col.name.c_str(), plotDict, &plot_data, padded_count, spec);
 			break;
 		default:

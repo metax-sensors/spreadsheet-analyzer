@@ -71,6 +71,31 @@ namespace {
 		std::exit(EXIT_FAILURE);  // NOLINT(concurrency-mt-unsafe)
 	}
 
+	// ImGui works in window coordinates and the backends map those to pixels (pixel density, e.g. macOS Retina).
+	// What is left is the OS content scale (e.g. 150 % on Windows, where window coordinates already are pixels):
+	// it has to enlarge fonts and style sizes. Scaling the renderer instead moves the drawn UI away from the mouse.
+	auto applyUiScale(SDL_Window *window) -> void {
+		const auto density = SDL_GetWindowPixelDensity(window);
+		const auto display_scale = SDL_GetWindowDisplayScale(window);
+
+		if (density <= 0.0f || display_scale <= 0.0f) {
+			spdlog::warn("Failed to get display scale: {}", SDL_GetError());
+			return;
+		}
+
+		// ScaleAllSizes() truncates, so always scale from the unscaled style
+		static const ImGuiStyle base_style = ImGui::GetStyle();
+		auto &style = ImGui::GetStyle();
+		style = base_style;
+
+		auto &ui_scale = AppState::getInstance().ui_scale;
+		ui_scale = display_scale / density;
+		style.ScaleAllSizes(ui_scale);
+		style.FontScaleDpi = ui_scale;
+
+		spdlog::debug("UI scale: {}x (display scale {}x, pixel density {}x)", ui_scale, display_scale, density);
+	}
+
 	auto updateDateRange(const auto &window_contexts) -> void {
 		double date_min = std::numeric_limits<double>::max();
 		double date_max = std::numeric_limits<double>::lowest();
@@ -232,14 +257,6 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 		}
 	}
 
-	app_state.display_scale = SDL_GetWindowDisplayScale(window);
-	
-	if (!SDL_SetRenderScale(app_state.renderer, app_state.display_scale, app_state.display_scale)) {
-		spdlog::warn("Failed to set renderer scale: {}", SDL_GetError());
-	}
-
-	spdlog::debug("Display scale: {}x", app_state.display_scale);
-
 	IMGUI_CHECKVERSION();
 	ImGui::CreateContext();
 	ImGuiIO &io = ImGui::GetIO();
@@ -261,6 +278,8 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 		spdlog::error("{}", e.what());
 		ImGui::StyleColorsDark();
 	}
+
+	applyUiScale(window);
 
 	// Setup Platform/Renderer backends
 	ImGui_ImplSDL3_InitForSDLRenderer(window, app_state.renderer);
@@ -334,13 +353,7 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 			}
 
 			if (event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
-				app_state.display_scale = SDL_GetWindowDisplayScale(window);
-				
-				if (!SDL_SetRenderScale(app_state.renderer, app_state.display_scale, app_state.display_scale)) {
-					spdlog::warn("Failed to set renderer scale: {}", SDL_GetError());
-				}
-				
-				spdlog::debug("Display scale changed to {}x", app_state.display_scale);
+				applyUiScale(window);
 			}
 		}
 
@@ -530,7 +543,7 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 				config_ctx->markPopupOpened();
 			}
 
-			ImGui::SetNextWindowSize(ImVec2(580, 0), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(580 * app_state.ui_scale, 0), ImGuiCond_Always);
 			if (ImGui::BeginPopupModal("CSV Import Configuration", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
 				if (config_ctx != nullptr) {
 					ImGui::TextDisabled("Parse error: %s", std::string{config_ctx->getParseErrorSample()}.c_str()); // NOLINT(hicpp-vararg)
@@ -654,7 +667,7 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 				ImGui::Separator();
 				ImGui::Spacing();
 
-				if (ImGui::Button("Apply", ImVec2(120, 0))) {
+				if (ImGui::Button("Apply", ImVec2(120 * app_state.ui_scale, 0))) {
 					switch (delim_choice) {
 						case 0: popup_config.field_delimiter = ',';  break;
 						case 1: popup_config.field_delimiter = ';';  break;
@@ -672,7 +685,7 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 					ImGui::CloseCurrentPopup();
 				}
 				ImGui::SameLine();
-				if (ImGui::Button("Cancel", ImVec2(120, 0))) {
+				if (ImGui::Button("Cancel", ImVec2(120 * app_state.ui_scale, 0))) {
 					if (config_ctx != nullptr) {
 						config_ctx->cancelConfigDialog();
 					}
@@ -767,11 +780,13 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 
 				const auto padding = std::min(100.0f, window_content_size.x / 10.0f);
 				ImGui::SetCursorPosX(ImGui::GetCursorPosX() + padding);
-				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (window_content_size.y / 2.0f) - 10.0f);
-				ImGui::ProgressBar(progress, ImVec2(window_content_size.x - (2.0f * padding), 20.0f), label.c_str());
+				const auto bar_height = 20.0f * app_state.ui_scale;
+				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ((window_content_size.y - bar_height) / 2.0f));
+				ImGui::ProgressBar(progress, ImVec2(window_content_size.x - (2.0f * padding), bar_height), label.c_str());
 			} else {
 				if (!dict.empty() || ctx.isFFT()) {
-					ImGui::BeginChild("Column List", ImVec2(250, window_content_size.y));
+					const auto column_list_width = 250.0f * app_state.ui_scale;
+					ImGui::BeginChild("Column List", ImVec2(column_list_width, window_content_size.y));
 					const auto subwindow_size = ImGui::GetContentRegionAvail();
 					if (ImGui::BeginListBox("##List Box", ImVec2(subwindow_size.x, subwindow_size.y))) {
 						const auto show_axis_picker = ctx.getForceSinglePlot() && !ctx.isFFT();
@@ -780,7 +795,7 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 							for (auto &dct : columns) {
 								ImGui::PushID(dct.uuid.c_str());
 
-								const auto axis_button_width = 34.0f;
+								const auto axis_button_width = 34.0f * app_state.ui_scale;
 								const auto selectable_width =
 									show_axis_picker ? std::max(ImGui::GetContentRegionAvail().x - axis_button_width -
 																	 ImGui::GetStyle().ItemSpacing.x,
@@ -874,7 +889,7 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 
 					ImGui::SameLine();
 
-					ImGui::BeginChild("File content", ImVec2(window_content_size.x - 255, window_content_size.y));
+					ImGui::BeginChild("File content", ImVec2(0, window_content_size.y));
 					ImGui::PushFont(getFont(fontList::ROBOTO_MONO_16));
 					
 					ctx.switchToImPlotContext();
@@ -915,12 +930,14 @@ auto main(int argc, char **argv) -> int {  // NOLINT(readability-function-cognit
 		SDL_RenderClear(app_state.renderer);
 
 		if (logo_texture != nullptr) {
-			const float logo_width = logo_size.x;
-			const float logo_height = logo_size.y;
-			const float margin = 30.0f;
+			// drawn directly with SDL, so everything here is in pixels
+			const auto fb_scale = io.DisplayFramebufferScale;
+			const float logo_width = logo_size.x * app_state.ui_scale * fb_scale.x;
+			const float logo_height = logo_size.y * app_state.ui_scale * fb_scale.y;
+			const float margin = 30.0f * app_state.ui_scale * fb_scale.x;
 			const SDL_FRect texture_rect{
-				.x = io.DisplaySize.x - logo_width - margin,
-				.y = io.DisplaySize.y - logo_height - margin,
+				.x = (io.DisplaySize.x * fb_scale.x) - logo_width - margin,
+				.y = (io.DisplaySize.y * fb_scale.y) - logo_height - margin,
 				.w = logo_width,
 				.h = logo_height,
 			};

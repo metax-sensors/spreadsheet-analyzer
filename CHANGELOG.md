@@ -3,6 +3,7 @@
 * improve progress indicator when loading large files
 * add support for HDF5 files (groups with a `time` dataset, e.g. `recalculated_harmonic_ratio.h5`)
 * fix id mismatch in recent files list
+* fix UI being cut off and mouse position being offset when display scaling is used on Windows
 * update imgui to v1.92.9b (https://github.com/ocornut/imgui/releases/tag/v1.92.9b)
 * update SDL to v3.4.14 (https://github.com/libsdl-org/SDL/releases/tag/release-3.4.14)
 * add HDF5 v2.3.0 (https://github.com/HDFGroup/hdf5/releases/tag/2.3.0)

@@ -39,7 +39,7 @@ public:
 	bool show_about{false};
 	bool show_debug_menu{false};
 	
-	float display_scale{1.0f};
+	float ui_scale{1.0f};  // OS content scale (e.g. 1.5 at 150 % on Windows); multiply hardcoded sizes with it
 	SDL_Renderer* renderer{nullptr};
 	SDL_Surface* window_icon{nullptr};
 

@@ -45,7 +45,8 @@ auto showAboutScreen() -> void {
 	}
 
 	const auto viewport_size = ImGui::GetIO().DisplaySize;
-	const auto window_size = ImVec2{500.0f, 700.0f};
+	const auto ui_scale = app_state.ui_scale;
+	const auto window_size = ImVec2{500.0f * ui_scale, 700.0f * ui_scale};
 	const auto window_pos = ImVec2{(viewport_size.x - window_size.x) * 0.5f, (viewport_size.y - window_size.y) * 0.5f};
 	
 	ImGui::SetNextWindowSize(window_size, ImGuiCond_FirstUseEver);
@@ -80,8 +81,8 @@ auto showAboutScreen() -> void {
 
 		// Display the icon with padding
 		if (icon_texture != 0) {
-			const float icon_size = 128.0f;
-			const float padding = 10.0f;  // Padding amount
+			const float icon_size = 128.0f * ui_scale;
+			const float padding = 10.0f * ui_scale;  // Padding amount
 			
 			// Add padding before image
 			ImGui::Dummy(ImVec2(0.0f, padding));
@@ -111,8 +112,8 @@ auto showAboutScreen() -> void {
 
 		for (const auto &library : libraries) {
 			ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetColorU32(ImGuiCol_TableHeaderBg));
-			ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 50.0f);
-			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12.0f, 3.0f});
+			ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 50.0f * ui_scale);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12.0f * ui_scale, 3.0f * ui_scale});
 
 			if (ImGui::BeginChild(
 					library.link, ImVec2(),
@@ -125,7 +126,7 @@ auto showAboutScreen() -> void {
 			ImGui::EndChild();
 
 			ImGui::SameLine();
-			if (ImGui::GetCursorPosX() > (width - 150.0f)) {
+			if (ImGui::GetCursorPosX() > (width - (150.0f * ui_scale))) {
 				ImGui::NewLine();
 			}
 
